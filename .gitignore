@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+
+.vscode/
+.idea/
+
+reports/*
+!reports/.gitkeep
+
+*.log
