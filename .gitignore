@@ -9,3 +9,4 @@ reports/*
 !reports/.gitkeep
 
 *.log
+app/preview/node_modules/

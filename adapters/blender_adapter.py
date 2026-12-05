@@ -1,9 +1,11 @@
+import codecs
 import json
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QProcess, QTemporaryDir, Signal
 
 from core.config import ASSET_INSPECTOR_SCRIPT
+from adapters.blender_diagnostics import DependencyCycles
 
 
 class BlenderAdapter(QObject):
@@ -36,6 +38,9 @@ class BlenderAdapter(QObject):
             self._complete(error="Could not create a temporary report directory.")
             return
         self.output_path = Path(self.scratch.path()) / "inspection.json"
+        self.decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        self.partial_line = ""
+        self.cycles = DependencyCycles()
         arguments = [
             "--background", "--factory-startup", "--disable-autoexec", str(asset),
             "--python-exit-code", "1", "--python", str(ASSET_INSPECTOR_SCRIPT),
@@ -45,12 +50,20 @@ class BlenderAdapter(QObject):
         self.process.start(blender_path, arguments)
 
     def read_output(self):
-        message = bytes(self.process.readAllStandardOutput()).decode("utf-8", "replace")
+        self._read_output(final=False)
+
+    def _read_output(self, *, final):
+        data = bytes(self.process.readAllStandardOutput())
+        message = self.decoder.decode(data, final=final)
+        lines = (self.partial_line + message).split("\n")
+        self.partial_line = "" if final else lines.pop()
+        for line in lines:
+            self.cycles.feed(line.rstrip("\r"))
         if message.strip():
             self.log_received.emit(message.rstrip())
 
     def on_process_finished(self, exit_code, exit_status):
-        self.read_output()
+        self._read_output(final=True)
         if exit_status != QProcess.ExitStatus.NormalExit or exit_code:
             self._complete(error=f"Blender exited with code {exit_code}.")
             return
@@ -61,6 +74,7 @@ class BlenderAdapter(QObject):
         except (OSError, ValueError) as error:
             self._complete(error=str(error))
             return
+        self.cycles.add_to_report(result)
         self._complete(result=result)
 
     def on_process_error(self, error):

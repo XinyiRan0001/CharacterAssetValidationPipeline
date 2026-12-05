@@ -115,6 +115,15 @@ def main():
     objects = sorted(bpy.context.view_layer.objects, key=lambda obj: obj.name)
     meshes = [obj for obj in objects if obj.type == "MESH"]
     armatures = [obj for obj in objects if obj.type == "ARMATURE"]
+    mesh_inventory = []
+    for mesh in meshes:
+        rig = get_armature(mesh)
+        mesh_inventory.append({
+            "name": mesh.name,
+            "vertices": len(mesh.data.vertices),
+            "faces": len(mesh.data.polygons),
+            "armature": rig.name if rig else None,
+        })
     findings = []
     for rule in rules:
         try:
@@ -135,6 +144,10 @@ def main():
             "vertices": sum(len(obj.data.vertices) for obj in meshes),
             "faces": sum(len(obj.data.polygons) for obj in meshes),
         },
+        "mesh_objects": mesh_inventory,
+        "armature_objects": [
+            {"name": rig.name, "bones": len(rig.data.bones)} for rig in armatures
+        ],
         "findings": findings,
     }
     Path(output).write_text(json.dumps(report, ensure_ascii=False, allow_nan=False),

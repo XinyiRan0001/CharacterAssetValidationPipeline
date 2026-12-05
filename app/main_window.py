@@ -2,18 +2,22 @@ import json
 from collections import deque
 from pathlib import Path
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QProcess, QTimer
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QFileDialog, QFormLayout, QGroupBox,
-    QHBoxLayout, QHeaderView, QLabel, QListWidget, QMainWindow, QMessageBox,
+    QAbstractItemView, QCheckBox, QFileDialog,
+    QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel,
+    QListWidget, QMainWindow, QMessageBox,
     QPlainTextEdit, QPushButton, QSplitter, QTableWidget, QTableWidgetItem,
     QVBoxLayout, QWidget,
 )
 
 from adapters.blender_adapter import BlenderAdapter
+from app.animation_preview import AnimationPreview
 from core.config import AppConfig
 from core.report import build_report, save_report
 from core.rules import RULES
+
+RESULT_LABELS = {**RULES, "dependency_cycle": "Dependency Cycle"}
 
 
 class MainWindow(QMainWindow):
@@ -25,6 +29,7 @@ class MainWindow(QMainWindow):
         self.blender_adapter = BlenderAdapter(self)
         self.pending = deque()
         self.results = []
+        self.asset_results = {}
         self.findings = []
         self.busy = False
         self.report = None
@@ -41,20 +46,27 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(central)
         toolbar = QHBoxLayout()
         layout.addLayout(toolbar)
-        self.import_button = QPushButton("Import Assets")
+        self.import_button = QPushButton("Add .blend Files")
         self.remove_button = QPushButton("Remove Selected")
+        self.selected_button = QPushButton("Validate Selected")
         self.run_button = QPushButton("Validate All")
+        self.open_button = QPushButton("Open in Blender")
         self.export_button = QPushButton("Export JSON Report")
+        self.preview_button = QPushButton("GLB Repair Workspace")
         self.settings_button = QPushButton("Configure Blender")
+        self.preview_button.clicked.connect(self.open_repair_workspace)
         for button, callback in (
             (self.import_button, self.import_assets),
             (self.remove_button, self.remove_assets),
+            (self.selected_button, self.run_selected),
             (self.run_button, self.run_validation),
+            (self.open_button, self.open_asset),
             (self.export_button, self.export_report),
         ):
             toolbar.addWidget(button)
             button.clicked.connect(callback)
         toolbar.addStretch()
+        toolbar.addWidget(self.preview_button)
         toolbar.addWidget(self.settings_button)
         self.settings_button.clicked.connect(self.configure_blender)
 
@@ -66,7 +78,11 @@ class MainWindow(QMainWindow):
         self.asset_list = QListWidget()
         self.asset_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.asset_list.itemSelectionChanged.connect(self.update_controls)
+        self.asset_list.currentItemChanged.connect(self.show_asset_details)
         assets.addWidget(self.asset_list)
+        assets.addWidget(QLabel("Selected Asset"))
+        self.asset_details = QPlainTextEdit(readOnly=True)
+        assets.addWidget(self.asset_details)
         self.rule_group = QGroupBox("Validation Rules")
         rule_layout = QFormLayout(self.rule_group)
         self.checkboxes = {}
@@ -100,6 +116,33 @@ class MainWindow(QMainWindow):
         splitter.addWidget(right)
         splitter.setSizes([320, 880])
         self.statusBar().showMessage("Ready")
+        self.show_asset_details()
+
+    def show_asset_details(self, *_):
+        item = self.asset_list.currentItem()
+        if item is None:
+            self.asset_details.setPlainText("Add a .blend file to the asset list.")
+            return
+        path = item.text()
+        result = self.asset_results.get(path)
+        lines = [path]
+        if result is None:
+            lines.extend(["", "Run validation to read this file's scene and object inventory."])
+        elif "inventory" not in result:
+            lines.extend(["", result["findings"][0]["description"]])
+        else:
+            inventory = result["inventory"]
+            lines.extend([
+                "", f"{result['scene']} / {result['view_layer']} | Frame {result['frame']}",
+                f"{inventory['meshes']} meshes | {inventory['armatures']} armatures",
+                f"{inventory['vertices']:,} vertices | {inventory['faces']:,} faces",
+            ])
+            for mesh in result["mesh_objects"]:
+                rig = mesh["armature"] or "unbound"
+                lines.append(f"{mesh['name']} | {mesh['vertices']:,} vertices | {rig}")
+            for rig in result["armature_objects"]:
+                lines.append(f"{rig['name']} | {rig['bones']} bones")
+        self.asset_details.setPlainText("\n".join(lines))
 
     def asset_paths(self):
         return [self.asset_list.item(row).text() for row in range(self.asset_list.count())]
@@ -138,18 +181,60 @@ class MainWindow(QMainWindow):
     def update_controls(self):
         for control in (self.import_button, self.settings_button, self.asset_list, self.rule_group):
             control.setEnabled(not self.busy)
-        self.remove_button.setEnabled(not self.busy and bool(self.asset_list.selectedItems()))
+        selection = self.asset_list.selectedItems()
+        self.remove_button.setEnabled(not self.busy and bool(selection))
+        self.selected_button.setEnabled(not self.busy and bool(selection) and bool(self.selected_rules()))
+        self.open_button.setEnabled(not self.busy and len(selection) == 1)
+        self.preview_button.setEnabled(not self.busy)
         self.run_button.setEnabled(
             not self.busy and self.asset_list.count() > 0 and bool(self.selected_rules())
         )
         self.export_button.setEnabled(not self.busy and self.report is not None)
 
-    def run_validation(self):
+    def open_asset(self):
+        selection = self.asset_list.selectedItems()
+        if len(selection) != 1:
+            return
         if not self.config.is_blender_configured():
             self.configure_blender()
         if not self.config.is_blender_configured():
             return
-        self.pending = deque(self.asset_paths())
+        path = Path(selection[0].text())
+        if not path.is_file():
+            QMessageBox.warning(self, "Cannot Open Asset", f"File not found:\n{path}")
+            return
+        started, _ = QProcess.startDetached(
+            self.config.get_blender_path(), ["--disable-autoexec", str(path)]
+        )
+        if not started:
+            QMessageBox.warning(self, "Cannot Open Asset", "Blender failed to start.")
+
+    def run_selected(self):
+        self.start_batch([item.text() for item in self.asset_list.selectedItems()])
+
+    def open_repair_workspace(self):
+        source, _ = QFileDialog.getOpenFileName(self, "Select Character GLB", "", "glTF (*.glb)")
+        if not source:
+            return
+        try:
+            preview = AnimationPreview(source, parent=self, blender_path=self.config.get_blender_path())
+        except RuntimeError as error:
+            QMessageBox.warning(self, "GLB Repair Workspace", str(error))
+            return
+        preview.exec()
+        preview.deleteLater()
+
+    def run_validation(self):
+        self.start_batch(self.asset_paths())
+
+    def start_batch(self, paths):
+        if not paths or not self.selected_rules():
+            return
+        if not self.config.is_blender_configured():
+            self.configure_blender()
+        if not self.config.is_blender_configured():
+            return
+        self.pending = deque(paths)
         self.rules = self.selected_rules()
         self.results.clear()
         self.findings.clear()
@@ -184,13 +269,15 @@ class MainWindow(QMainWindow):
     def on_completed(self, result):
         result["asset"] = self.current_asset
         self.results.append(result)
+        self.asset_results[self.current_asset] = result
+        self.show_asset_details()
         for finding in result["findings"]:
             row = self.table.rowCount()
             self.findings.append(finding)
             self.table.insertRow(row)
             values = (
                 Path(self.current_asset).name, finding["subject"],
-                RULES.get(finding["rule"], "Blender"),
+                RESULT_LABELS.get(finding["rule"], "Blender"),
                 finding["status"], finding["description"],
             )
             for column, value in enumerate(values):
