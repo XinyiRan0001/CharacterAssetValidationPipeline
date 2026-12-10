@@ -23,27 +23,28 @@ def float32(value):
     return struct.unpack("<f", struct.pack("<f", value))[0]
 
 
-def export_skirt_patch(source, destination, edit):
+def export_skirt_patch(source, destination, edit, mesh_name="dress", *, garment=False):
+    label = "garment" if garment else "skirt"
     doc, raw, offset = read_glb(source)
     nodes = [(i, node) for i, node in enumerate(doc["nodes"])
-             if node.get("name") == "dress" and "mesh" in node and "skin" in node]
+             if node.get("name") == mesh_name and "mesh" in node and "skin" in node]
     if len(nodes) != 1:
-        raise ValueError("Expected one skinned mesh named dress.")
+        raise ValueError(f"Expected one skinned mesh named {mesh_name!r}.")
     node_id, node = nodes[0]
     mesh = doc["meshes"][node["mesh"]]
     if (len(mesh["primitives"]) != 1
             or sum(other.get("mesh") == node["mesh"] for other in doc["nodes"]) != 1):
-        raise ValueError("Use a GLB with one unshared skirt primitive.")
+        raise ValueError(f"Use a GLB with one unshared {label} primitive.")
     primitive = mesh["primitives"][0]
     if primitive.get("extensions"):
-        raise ValueError("Skirt repair requires an uncompressed mesh.")
+        raise ValueError("Local repair requires an uncompressed mesh.")
     target_count = len(primitive.get("targets", []))
     if target_count >= 255:
         raise ValueError("The skirt already reaches the preview's morph target limit.")
     count = doc["accessors"][primitive["attributes"]["POSITION"]]["count"]
     values = edit["deltas"]
     if len(values) != count * 3 or not all(math.isfinite(v) for v in values) or not any(values):
-        raise ValueError("Select a skirt area and enter a nonzero adjustment before exporting.")
+        raise ValueError(f"Select a {label} area and enter a nonzero adjustment before exporting.")
 
     clips = [clip for clip in doc["animations"] if clip.get("name") == edit["clip"]]
     if len(clips) != 1:
@@ -137,8 +138,8 @@ def export_skirt_patch(source, destination, edit):
     extras = mesh.setdefault("extras", {})
     names = extras.get("targetNames", [])
     if len(names) != target_count:
-        names = [f"Skirt shape {index + 1}" for index in range(target_count)]
-    extras["targetNames"] = [*names, f"Local skirt correction {target_count + 1}"]
+        names = [f"{label.capitalize()} shape {index + 1}" for index in range(target_count)]
+    extras["targetNames"] = [*names, f"Local {label} correction {target_count + 1}"]
     doc["buffers"][0]["byteLength"] = len(binary)
     binary.extend(bytes(-len(binary) % 4))
     header = json.dumps(doc, ensure_ascii=False, separators=(",", ":")).encode()

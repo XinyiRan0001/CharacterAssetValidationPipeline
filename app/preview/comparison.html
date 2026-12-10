@@ -11,6 +11,15 @@ section{display:grid;grid-template-rows:auto 1fr;min-width:0;min-height:0;backgr
 #skirt-edit:not([hidden]){display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 #skirt-edit input{min-width:0;width:auto}#skirt-edit input[type=number]{width:55px}
 #edit-status{width:100%;color:#83dcff}
+#mesh-highlight{color:#80eaff;margin-left:10px;font-weight:400}
+#collision-nav{width:100%}
+#collision-track{position:relative;height:12px;margin-top:6px;background:#2e3948;border-radius:4px}
+#collision-track[data-stacked=true]{height:26px}
+#collision-track[data-stacked=true] .collision-marker{height:12px;top:calc(var(--lane) * 14px)}
+#collision-track[data-stacked=true] .collision-marker[data-lane="1"]{background:#f7c887}
+.collision-marker{position:absolute;top:0;height:100%;min-width:5px;padding:0;border:0;background:#f7a45b;border-radius:2px;cursor:pointer}
+.collision-marker:hover,.collision-marker:focus-visible,.collision-marker[aria-pressed=true]{background:#ffd598;outline:1px solid white;z-index:1}
+#collision-detail{color:#f7bd86}
 </style>
 <script type="importmap">{"imports":{"three":"./node_modules/three/build/three.module.js"}}</script>
 <header><button id="play" disabled>Play</button><label>Clip <select id="clip" disabled></select></label>
@@ -18,8 +27,13 @@ section{display:grid;grid-template-rows:auto 1fr;min-width:0;min-height:0;backgr
 <output id="clock">0.000 s</output>
 <label><input id="isolate-skirt" type="checkbox" disabled> Isolate skirt</label>
 <div id="status" role="status">Loading models…</div>
+<div id="collision-nav" hidden>
+  <span id="collision-detail" role="status"></span>
+  <button id="edit-contact" hidden>Edit Highlighted Area</button>
+  <div id="collision-track" aria-label="Collision intervals"></div>
+</div>
 <div id="skirt-edit" hidden>
-  <label><input id="pick-skirt" type="checkbox"> Pick skirt area</label>
+  <label><input id="pick-skirt" type="checkbox"> <span id="pick-label">Pick skirt area</span></label>
   <label>Pick radius % <input id="brush-size" type="number" min="8" max="60" value="25"></label>
   <label>Outward % <input id="move-out" type="range" min="0" max="25" value="7" aria-label="Outward percent"></label>
   <label>Down % <input id="move-down" type="range" min="-8" max="15" value="1" aria-label="Downward percent"></label>
@@ -29,7 +43,7 @@ section{display:grid;grid-template-rows:auto 1fr;min-width:0;min-height:0;backgr
   <div id="edit-status">Pause, then click the skirt in the candidate view.</div>
 </div></header>
 <main><section><h2>Original</h2><div class="viewport" id="original"></div></section>
-<section><h2>Candidate</h2><div class="viewport" id="candidate"></div></section></main>
+<section><h2>Candidate <span id="mesh-highlight" role="status" hidden></span></h2><div class="viewport" id="candidate"></div></section></main>
 <script type="module">
 import("./comparison.js").catch(error => {
   const status = document.querySelector("#status");

@@ -10,21 +10,25 @@ import bpy
 from mathutils.bvhtree import BVHTree
 
 
-def scan_frames(scene, inner, outer):
+def scan_frames(scene, inner, outer, cover=None):
     depsgraph = bpy.context.evaluated_depsgraph_get()
     frames = []
     for frame in range(scene.frame_start, scene.frame_end + 1):
         scene.frame_set(frame)
-        inner_tree, inner_triangles = surface(inner, depsgraph)
-        outer_tree, outer_triangles = surface(outer, depsgraph)
+        inner_tree, inner_triangles, _ = surface(inner, depsgraph)
+        outer_tree, outer_triangles, _ = surface(outer, depsgraph)
         pairs = inner_tree.overlap(outer_tree)
-        frames.append({
+        row = {
             "frame": frame,
             "seconds": (frame - scene.frame_start) * scene.render.fps_base / scene.render.fps,
             "intersecting_triangle_pairs": len(pairs),
             "inner_vertices": sorted({v for i, _ in pairs for v in inner_triangles[i]}),
             "outer_vertices": sorted({v for _, j in pairs for v in outer_triangles[j]}),
-        })
+        }
+        if cover:
+            cover_tree, _, _ = surface(cover, depsgraph)
+            row["cover_pairs"] = len(outer_tree.overlap(cover_tree))
+        frames.append(row)
     return frames
 
 
@@ -34,16 +38,38 @@ def surface(obj, depsgraph):
     mesh.calc_loop_triangles()
     vertices = [evaluated.matrix_world @ vertex.co for vertex in mesh.vertices]
     triangles = [tuple(triangle.vertices) for triangle in mesh.loop_triangles]
-    return BVHTree.FromPolygons(vertices, triangles, all_triangles=True), triangles
+    return BVHTree.FromPolygons(vertices, triangles, all_triangles=True), triangles, vertices
 
 
 def main(args):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.import_scene.gltf(filepath=str(args.source))
-    inner, outer = (bpy.data.objects[name] for name in (args.inner, args.outer))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from pipeline.repair_glb_skirt import read_glb
+    document, _, _ = read_glb(args.source)
+
+    def imported_mesh(name):
+        obj = bpy.data.objects.get(name)
+        if obj and obj.type == "MESH":
+            return obj
+        if obj:
+            children = [child for child in obj.children_recursive if child.type == "MESH"]
+            if len(children) == 1:
+                return children[0]
+        nodes = [node for node in document["nodes"] if node.get("name") == name and "mesh" in node]
+        if len(nodes) == 1:
+            mesh_name = document["meshes"][nodes[0]["mesh"]].get("name")
+            matches = [obj for obj in bpy.data.objects if obj.type == "MESH" and obj.data.name == mesh_name]
+            if len(matches) == 1:
+                return matches[0]
+        raise ValueError(f"Could not identify imported mesh {name!r}.")
+
+    inner, outer = (imported_mesh(name) for name in (args.inner, args.outer))
+    cover = imported_mesh(args.cover) if args.cover else None
+    meshes = (inner, outer, cover) if cover else (inner, outer)
     rig = inner.find_armature()
-    if rig is None or outer.find_armature() != rig:
-        raise ValueError("Expected both garments to be skinned to the same rig.")
+    if len(set(meshes)) != len(meshes) or rig is None or any(obj.find_armature() != rig for obj in meshes):
+        raise ValueError("Choose distinct meshes skinned to the same rig.")
     actions = [
         action for action in bpy.data.actions
         if action.name.startswith(args.clip + "_")
@@ -55,14 +81,61 @@ def main(args):
     for track in animation.nla_tracks:
         track.mute = True
     animation.action = actions[0]
+    for obj in meshes:
+        keys = obj.data.shape_keys
+        if not keys or not keys.animation_data:
+            continue
+        weights = keys.animation_data
+        matching = [strip for track in weights.nla_tracks for strip in track.strips
+                    if strip.action.name.startswith(args.clip + "_")]
+        if len(matching) > 1:
+            raise ValueError(f"Multiple morph tracks for {obj.name!r} in {args.clip!r}.")
+        if matching:
+            weights.action = matching[0].action
+        elif not (weights.action and weights.action.name.startswith(args.clip + "_")):
+            weights.action = None
+        for track in weights.nla_tracks:
+            track.mute = True
     scene = bpy.context.scene
     start, end = actions[0].frame_range
     scene.frame_start, scene.frame_end = math.ceil(start), math.floor(end)
-    frames = scan_frames(scene, inner, outer)
+    frames = scan_frames(scene, inner, outer, cover)
     peak = max(frames, key=lambda row: row["intersecting_triangle_pairs"])
     args.output.mkdir(parents=True, exist_ok=True)
     report = {"clip": args.clip, "inner": inner.name, "outer": outer.name,
               "peak": peak, "frames": frames}
+    if args.report_only:
+        from pipeline.collision_timeline import collision_intervals, contact_triangles
+        report["fps"] = scene.render.fps / scene.render.fps_base
+        report["intervals"] = []
+        pairs = [(args.inner, "intersecting_triangle_pairs")]
+        if cover:
+            pairs.append((args.cover, "cover_pairs"))
+        for lane, (name, field) in enumerate(pairs):
+            samples = [(row["frame"], {args.outer: 0, name: row[field]} if row[field] else {})
+                       for row in frames]
+            intervals = collision_intervals(samples, 1, report["fps"])
+            for interval in intervals:
+                if cover:
+                    interval["lane"] = lane
+                    interval["label"] = f"{args.inner} / {args.outer}" if lane == 0 else f"{args.outer} / {args.cover}"
+            report["intervals"].extend(intervals)
+        depsgraph = bpy.context.evaluated_depsgraph_get()
+        rows = {row["frame"]: row for row in frames}
+        for interval in report["intervals"]:
+            scene.frame_set(interval["frame"])
+            inner_tree, _, _ = surface(inner, depsgraph)
+            outer_tree, faces, vertices = surface(outer, depsgraph)
+            indices = {index for _, index in inner_tree.overlap(outer_tree)}
+            if cover:
+                cover_tree, _, _ = surface(cover, depsgraph)
+                indices.update(index for index, _ in outer_tree.overlap(cover_tree))
+                row = rows[interval["frame"]]
+                interval["pairs"] = {
+                    f"{args.inner} / {args.outer}": row["intersecting_triangle_pairs"],
+                    f"{args.outer} / {args.cover}": row["cover_pairs"],
+                }
+            interval["faces"] = contact_triangles(vertices, faces, indices)
     if args.repair:
         weight_stream = None
         if args.candidate_glb:
@@ -74,7 +147,7 @@ def main(args):
     (args.output / "intersections.json").write_text(
         json.dumps(report, indent=2), encoding="utf-8"
     )
-    if args.candidate_glb:
+    if args.candidate_glb or args.report_only:
         return
     if peak["intersecting_triangle_pairs"]:
         for obj, key in ((inner, "inner_vertices"), (outer, "outer_vertices")):
@@ -160,7 +233,9 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--inner", default="top")
     parser.add_argument("--outer", default="topVest")
+    parser.add_argument("--cover", help="Optional covering mesh to check against the editable garment.")
     parser.add_argument("--clip", default="walking")
     parser.add_argument("--repair", action="store_true")
     parser.add_argument("--candidate-glb", type=Path)
+    parser.add_argument("--report-only", action="store_true")
     main(parser.parse_args(sys.argv[sys.argv.index("--") + 1:]))

@@ -1,37 +1,46 @@
 # Character Asset Validation Pipeline
 
-独立的 PySide6 桌面工具，用于管理角色资产清单、批量调用 Blender 验证并导出 JSON 报告。权重扫描和姿势评分直接沿用 [Blender Skin Deformation Validator](validators/skin_deformation.py) 的分析函数，原工具的 MIT 许可随代码保留。
+A **PySide6 desktop tool for diagnosing and repairing garment clipping in animated GLB characters**. Compare the original and repaired character on a shared timeline, make an automatic or local correction, then re-import the exported GLB in Blender to check the result.
 
-## 快速开始
+## Case study: skirt clipping on my portfolio character
 
-需要 Python 3.10+、PySide6 和本机安装的 Blender。当前流程使用 Blender 4.0.2 验证。
+![Original and repaired portfolio character in the GLB Repair Workspace at the same walkingEntry pose](docs/media/character-repair-comparison.png)
 
-```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe main.py
-```
+*Same animation, time, and camera. Original on the left, repaired candidate on the right.*
 
-1. 用 **Configure Blender** 指向 Blender 可执行文件。
-2. 用 **Add .blend Files** 将自己的角色文件加入清单。选中一项后，用 **Open in Blender** 打开该源文件并查看模型。桌面端会记住资产路径和 Blender 配置。
-3. 勾选规则后点击 **Validate Selected** 或 **Validate All**。工具在独立 Blender 后台进程中读取文件。**Selected Asset** 显示源文件路径、网格、顶点数量、绑定骨架和骨骼数量。单个资产打不开时，批次会记录错误并继续。
-4. 在 **Validation Results** 选择一行查看顶点索引等详情，使用 **Export JSON Report** 导出整个批次。
+- **Problem.** The skirt still clipped near the moving leg after the leg skin and shoes passed the collision scan.
+- **Diagnosis and repair.** The first scan missed a separate mesh named `pants`. It still intersected the skirt at 150 of 181 sampled poses in a previous `walking` candidate. I added the inner garment as a collider, then baked pose-dependent skirt offsets into GLB blend shapes while preserving the original leg motion.
+- **Verification.** I merged the repairs for `walkingEntry` and `walkingIdle` into one GLB and re-imported it in headless Blender. The skirt had zero detected intersections with the configured leg, shoe, and inner-garment surfaces across **802 sampled poses**. The two clips were checked individually. The result does not measure runtime blends or guarantee visual coverage from every camera angle.
 
-## 检查范围
+## Launch on Windows
 
-每个文件以保存时的活动视图层为检查范围，源文件只读。变形检查比较静止状态与保存帧的姿势，沿用原工具的 0.20 阈值。
+1. Install Python 3.10+, Node.js with npm, and Blender. The Blender workflows were tested with Blender 4.0.2.
+2. Double-click **Setup Windows.cmd** once to create the Python environment and install the preview dependencies.
+3. Double-click **Launch Character Pipeline.vbs** to open the app without a terminal. Use **Configure Blender** to locate Blender the first time.
 
-| 规则 | 检查内容 |
+## Import into Unity
+
+1. In your Unity project, open **Window → Package Manager** and install Unity glTFast by name, `com.unity.cloud.gltfast`. In a stripped-down project, enable the built-in **Animation**, **Image Conversion**, and **Unity Web Request Texture** modules so the importer can create animation clips and decode embedded textures. See the [glTFast project setup](https://github.com/Unity-Technologies/com.unity.cloud.gltfast/blob/main/Packages/com.unity.cloud.gltfast/Documentation~/ProjectSetup.md).
+2. In **GLB Repair Workspace**, click **Export to Unity**, select the Unity project folder, and save the repaired GLB inside its `Assets` folder.
+3. In Unity's Project window, expand the imported GLB to find the prefab, meshes, and animation clips. Inspect the character in the scene and play the repaired clip with its blend shapes. See [Unity glTFast Editor import](https://github.com/Unity-Technologies/com.unity.cloud.gltfast/blob/main/Packages/com.unity.cloud.gltfast/Documentation~/ImportEditor.md).
+
+The portfolio candidate was imported in Unity 6000.3.11f1 with glTFast 6.21.0. The Editor imported 16 skinned meshes, all 26 animation clips, and the skirt blend shape curves for both repaired clips.
+
+## Blender asset validation
+
+Add one or more `.blend` files, select rules, and run **Validate Selected** or **Validate All**. The desktop app remembers the asset list and Blender executable. The selected asset panel shows mesh, vertex, armature, and bone counts. Results can be exported as JSON.
+
+| Rule | Coverage |
 | --- | --- |
-| Skin Weights | 未赋权顶点、权重和偏差、过多有效骨骼影响和微小残余权重 |
-| Deformation | 保存帧的变形问题评分、超过阈值的顶点及各评分模式峰值 |
-| Geometry | 网格是否存在、是否有顶点和面，以及对应数量 |
-| Skeleton | 骨架、变形骨及网格与骨架的绑定情况 |
-| Naming Convention | 网格和骨架对象名可使用 ASCII 字母、数字和下划线，首字符不能是数字 |
+| Skin weights | Unweighted vertices, weight sums, excessive influences, and tiny residual weights |
+| Deformation | Saved-pose deformation against rest using the original 0.20 threshold |
+| Geometry | Mesh, vertex, and face availability |
+| Skeleton | Armatures, deform bones, and mesh bindings |
+| Naming | ASCII letters, digits, and underscores, with no leading digit |
 
-报告包含格式版本、运行时间、启用规则、各状态计数、每个资产的场景和帧、资产统计及逐条检查结果。检查状态包括 `PASS`、`WARN`、`FAIL`、`SKIP` 和 `ERROR`。未绑定的网格会跳过权重和变形两项。原算法要求求值后的网格保留顶点数量，数量发生变化时会记录跳过原因。
+Validation uses the saved active view layer. The report includes scene, frame, asset statistics, and individual findings. Unbound meshes skip the skin and deformation rules. The deformation check also skips evaluated meshes whose vertex count changed. Cycles reported by Blender appear as warnings and mark associated deformation scores for review.
 
-Blender 后台输出中的依赖循环会自动生成 `Dependency Cycle` 警告。详情记录可识别的对象和形态键驱动器、重复次数及原始依赖链。能够按对象名匹配的变形结果会保留原评分，并标记为需要复核。
+The weight scan and deformation scoring are adapted from the [Blender Skin Deformation Validator](validators/skin_deformation.py), which retains its MIT license.
 
 ## Portfolio demo
 
@@ -71,12 +80,21 @@ Install `blender_addons/garment_weight_editor.py` from **Edit → Preferences �
 
 ## GLB Repair Workspace
 
-Install the local preview dependency once with `npm install --prefix app/preview`. Start the desktop app and open **GLB Repair Workspace** with the original character GLB. The left view keeps the original. Each repair updates the right-hand candidate while retaining the chosen clip, timeline position and camera. Use **Open Comparison GLB** to start with an existing candidate.
+After Windows setup, open **GLB Repair Workspace** with the original character GLB. The left view keeps the original. Each repair updates the right-hand candidate while retaining the chosen clip, timeline position and camera. Use **Open Comparison GLB** to start with an existing candidate.
 
-1. For clipping, select an animation and use **Auto Repair Skirt → Repair and Verify Leg Clipping** before adding manual shape edits. Enter the body and shoe mesh names. The worker fits the skirt, bakes the correction into a new GLB, reimports it and checks the selected clip at one-eighth-frame intervals. The workspace only applies the result when all samples are clear. This measures geometric intersections between the identified meshes. Check appearance and hem coverage in the viewer. **Reduce Skirt Spikes (Weights)** and **Soft Leg Follow (Weights)** are separate weight-tuning options.
-2. For a remaining problem frame, pause and enable **Pick skirt area**. Click the right-hand skirt, then adjust **Outward**, **Down**, and **Falloff**. The waist stays fixed. Uncheck **Pin hem** only when the hem needs to move. Click **Apply Local Skirt Edit** to stage the patch, then pick another area if needed. You can also open a previously baked automatic candidate with **Open Comparison GLB** and add a patch to its linear skirt animation.
-3. **Repair Clothing Layers** tests weight blends for the named inner and outer garments during the selected animation. It stages a blend only when the total overlap count falls and the peak count and affected frames do not increase. This measures geometric overlap; review the visible result from multiple angles.
+Selecting a mesh from a repair dropdown highlights it in cyan on the right, even when another garment covers it. The preview displays its name. Use **Clear Highlight** to return to the normal materials before judging the repair.
+
+Choose a clip and click **Check Collisions** on either repair tab. The orange timeline groups consecutive samples with intersections. Click a mark to pause both views at its peak sample and show the intersecting garment triangles in orange on the candidate.
+
+On either repair tab, click an orange patch on the candidate to edit that spot, or use **Edit Highlighted Area** to start at a highlighted triangle. In **Clothing Layers**, the patch moves the selected outer garment. Adjust the patch size and movement, then click **Apply & Recheck** to rescan the clip at the same timeline position. The status shows the before and after pair counts when the edit started at the reported peak. **Undo Step** restores the previous candidate. Apply the preview patch before switching tabs or changing the editable mesh.
+
+To edit a garment between two meshes, choose **Inner mesh**, **Garment to edit**, and **Covering layer** on the **Clothing Layers** tab. **Check Collisions** adds both pairs to the same timeline. **Apply & Recheck** tries the proposed patch at full, half, and quarter strength. It accepts the first strength that reduces inner intersections at the selected sample and adds no cover intersections by count at any scanned sample. The committed candidate remains available if every strength is rejected, and the draft can be adjusted or cleared.
+
+1. In **Skirt Repair**, choose the skirt, body and optional collider meshes from the current GLB's dropdowns. Select an animation and use **Auto Repair Skirt → Repair Current Clip** before adding manual shape edits. The worker fits the skirt, bakes the correction into a new GLB, reimports it and checks the selected clip at one-eighth-frame intervals. The workspace only applies the result when all samples are clear. This measures geometric intersections between the identified meshes. Check appearance and hem coverage in the viewer. **Reduce Skirt Spikes (Weights)** and **Soft Leg Follow (Weights)** are separate weight-tuning options.
+2. For a remaining problem frame, pause and enable **Pick skirt area**. Click the right-hand skirt, then adjust **Outward**, **Down**, and **Falloff**. The waist stays fixed. Uncheck **Pin hem** only when the hem needs to move. Click **Apply & Recheck**, then pick another area if needed. You can also open a previously baked automatic candidate with **Open Comparison GLB** and add a patch to its linear skirt animation.
+3. In **Clothing Layers**, select the inner garment and the outer garment to repair, then choose the problem clip and click **Repair Clothing Layers**. It stages a blend only when the total overlap count falls and the peak count and affected frames do not increase. Review the visible result from multiple angles.
 4. **Undo Step** returns to the preceding candidate and **Save Candidate GLB** saves the combined result to a new file.
 
 After a manual edit, use **Auto Repair Skirt → Verify Current Candidate** to run the same clearance scan without changing the asset.
-Use **Isolate skirt** at the same time and camera angle to compare the skirt surface on its own with the full character. The leg-clearance check includes eligible pelvis and upper-thigh faces around the waistband, the lower legs, the configured shoes, and the **Under skirt** mesh. For the portfolio character this last mesh is `pants`. Leave the field empty if the asset has no inner garment.
+For several clips, choose **Auto Repair Skirt → Repair Multiple Clips** and select clips from the file's animation list. The solver moves connected cloth around each contact, using outward, vertical, and sideways adjustments. After GLB reimport it refines samples that still fail, with limits on displacement and edge stretch relative to the original posed skirt. The workspace applies a combined GLB only if the requested clips pass. Review the animated silhouette and leg coverage from the side and back before exporting to Unity.
+Use **Isolate skirt** at the same time and camera angle to compare the skirt surface on its own with the full character. The leg-clearance check includes eligible pelvis and upper-thigh faces around the waistband, the lower legs, the configured shoes, and the **Under-skirt layer**. For the portfolio character this last mesh is `pants`. Choose **None** if the asset has no inner garment.
