@@ -4,7 +4,7 @@ A **PySide6 desktop tool for diagnosing and repairing garment clipping in animat
 
 ## Case study: skirt clipping on my portfolio character
 
-![Original and candidate skirt silhouettes on the portfolio character in the pose animation at 0.730 seconds](docs/media/character-repair-comparison.png)
+![Original and candidate skirt silhouettes on the portfolio character in the pose animation at 0.730 seconds](docs/media/skirt-pose-comparison.png)
 
 *My portfolio character in `pose` at **0.730 s**, shown from the same camera. The candidate on the right shows how the skirt silhouette changes around the raised leg. Some clipping is still visible in this pose.*
 
