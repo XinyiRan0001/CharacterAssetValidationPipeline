@@ -4,9 +4,9 @@ A **PySide6 desktop tool for diagnosing and repairing garment clipping in animat
 
 ## Case study: skirt clipping on my portfolio character
 
-![Original and repaired skirt on the portfolio character in the pose animation at 0.833 seconds](docs/media/character-repair-comparison.png)
+![Original and candidate skirt silhouettes on the portfolio character in the pose animation at 0.730 seconds](docs/media/character-repair-comparison.png)
 
-*My portfolio character in `pose` at **0.833 s**, shown from the same camera. The exposed patch on the front of the skirt in the original (left) is covered in the repaired candidate (right).*
+*My portfolio character in `pose` at **0.730 s**, shown from the same camera. The candidate on the right shows how the skirt silhouette changes around the raised leg. Some clipping is still visible in this pose.*
 
 - **Problem.** The skirt still clipped near the moving leg after the leg skin and shoes passed the collision scan.
 - **Diagnosis and repair.** The first scan missed a separate mesh named `pants`. It still intersected the skirt at 150 of 181 sampled poses in a previous `walking` candidate. I added the inner garment as a collider, then baked pose-dependent skirt offsets into GLB blend shapes while preserving the original leg motion.
