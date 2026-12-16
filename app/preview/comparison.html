@@ -34,13 +34,13 @@ section{display:grid;grid-template-rows:auto 1fr;min-width:0;min-height:0;backgr
 </div>
 <div id="skirt-edit" hidden>
   <label><input id="pick-skirt" type="checkbox"> <span id="pick-label">Pick skirt area</span></label>
-  <label>Pick radius % <input id="brush-size" type="number" min="8" max="60" value="25"></label>
+  <label title="Size of the local patch relative to the garment height">Patch radius % <input id="brush-size" type="number" min="8" max="60" value="25"></label>
   <label>Outward % <input id="move-out" type="range" min="0" max="25" value="7" aria-label="Outward percent"></label>
-  <label>Down % <input id="move-down" type="range" min="-8" max="15" value="1" aria-label="Downward percent"></label>
+  <label title="Positive values move the patch down. Negative values move it up.">Down % <input id="move-down" type="range" min="-8" max="15" value="1" aria-label="Downward movement percent"></label>
   <label><input id="pin-hem" type="checkbox" checked> Pin hem</label>
-  <label>Falloff s <input id="repair-falloff" type="number" min=".02" max="2" step=".02" value=".18"></label>
-  <button id="clear-skirt">Clear</button>
-  <div id="edit-status">Pause, then click the skirt in the candidate view.</div>
+  <label title="Time from the edit frame until the patch fades to zero">Fade time (s) <input id="repair-falloff" type="number" min=".02" max="2" step=".02" value=".18"></label>
+  <button id="clear-skirt">Clear Draft</button>
+  <div id="edit-status" role="status"></div>
 </div></header>
 <main><section><h2>Original</h2><div class="viewport" id="original"></div></section>
 <section><h2>Candidate <span id="mesh-highlight" role="status" hidden></span></h2><div class="viewport" id="candidate"></div></section></main>

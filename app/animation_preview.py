@@ -70,9 +70,8 @@ class AnimationPreview(QDialog):
         )
         skirt_actions = self.add_repair_tab(
             "Skirt Repair",
-            "Leg, shoe or shorts clipping through the skirt? Choose the meshes and a clip, then run Auto Repair. "
-            "For a local fix, check collisions, click an orange interval, and select Edit Highlighted Area. "
-            "Adjust the patch, then apply it to rescan the same clip.",
+            "Choose the skirt, body and any optional collision meshes. Select a clip and click Check Collisions. "
+            "Use Auto Repair Skirt for a whole-clip correction, or select an orange area to make a local patch.",
             (("Skirt", self.skirt), ("Body / legs", self.body), ("Shoes (optional)", self.shoes),
              ("Under-skirt layer (optional)", self.skirt_inner)),
         )
@@ -87,19 +86,19 @@ class AnimationPreview(QDialog):
         self.skirt_button.setMenu(skirt_menu)
         skirt_actions.addWidget(self.skirt_button)
         self.skirt_check = self.add_button(skirt_actions, "Check Collisions", self.verify_clearance)
-        self.edit_button = self.add_button(skirt_actions, "Apply & Recheck", lambda: self.apply_local())
+        self.edit_button = self.add_button(skirt_actions, "Apply && Recheck", lambda: self.apply_local())
         skirt_actions.addStretch()
 
         clothing_actions = self.add_repair_tab(
             "Clothing Layers",
-            "Choose the garment to edit and its inner mesh. Add a covering layer to check both sides "
-            "and reject patches that add intersections with the cover. Click an orange patch to edit.",
+            "Choose the inner mesh and garment to edit. Add a covering layer to check both sides. "
+            "Select a clip, check collisions, then click an orange area to make a local patch.",
             (("Inner mesh", self.inner), ("Garment to edit", self.outer), ("Covering layer (optional)", self.cover)),
         )
         self.garment_button = self.add_button(clothing_actions, "Repair Clothing Layers", self.repair_layers)
         self.clothing_check = self.add_button(clothing_actions, "Check Collisions", self.check_layers)
         self.clothing_edit = self.add_button(
-            clothing_actions, "Apply & Recheck", lambda: self.apply_local("clothing")
+            clothing_actions, "Apply && Recheck", lambda: self.apply_local("clothing")
         )
         clothing_actions.addStretch()
         self.set_mesh_choices()
@@ -128,7 +127,7 @@ class AnimationPreview(QDialog):
         self.process.readyReadStandardOutput.connect(self.read_worker_output)
         self.process.finished.connect(self.finish_layers)
         self.process.errorOccurred.connect(self.worker_error)
-        self.reload_preview({}, "Choose an animation. The left view always shows the original GLB.")
+        self.reload_preview({}, "Choose the meshes to check on the active repair tab.")
 
     def add_repair_tab(self, title, instructions, fields):
         page = QWidget()
@@ -318,7 +317,7 @@ class AnimationPreview(QDialog):
             self.status.setText("Pause, select an area on the right view, then adjust the patch.")
             return
         if mode == "clothing" and (not self.inner.currentData() or self.inner.currentData() == target):
-            self.status.setText("Choose separate inner and outer garments to recheck the patch.")
+            self.status.setText("Choose different meshes for Inner mesh and Garment to edit.")
             return
         if not self.ensure_blender():
             return
@@ -340,7 +339,7 @@ class AnimationPreview(QDialog):
         before = next((interval["count"] for interval in intervals
                        if abs(interval["time"] - edit["time"]) < 0.0001), None)
         state = {**state, "clip": edit["clip"], "time": edit["time"]}
-        self.set_candidate(destination, state, "Local garment edit applied.")
+        self.set_candidate(destination, state, "Local patch applied. Starting the collision recheck…")
         scan = self.run_layers if mode == "clothing" else self.run_clearance
         scan(state, None, check_only=True)
         if self.running and before is not None:
@@ -412,7 +411,8 @@ class AnimationPreview(QDialog):
             options.extend(("--clip", clip))
         if check_only:
             options.append("--check-only")
-        self.start_worker("clearance", options, f"Checking leg clearance in {', '.join(selected_clips)}…")
+        action = "Checking skirt collisions" if check_only else "Solving and verifying skirt clearance"
+        self.start_worker("clearance", options, f"{action} in {', '.join(selected_clips)}…")
 
     def run_layers(self, state, edit, *, check_only=False):
         if edit:
@@ -421,13 +421,13 @@ class AnimationPreview(QDialog):
         inner, outer = self.inner.currentData(), self.outer.currentData()
         cover = self.cover.currentData()
         if not inner or not outer or inner == outer or cover in (inner, outer) or not state.get("clip"):
-            self.status.setText("Choose distinct meshes and an animation.")
+            self.status.setText("Choose an animation and a different mesh for each selected layer.")
             return
         if not self.ensure_blender():
             return
         self.start_layer_scan(state, self.candidate, check_only=check_only)
 
-    def start_layer_scan(self, state, source, *, check_only=True, validating=False):
+    def start_layer_scan(self, state, source, *, check_only=True, patch_strength=None):
         inner, outer, cover = (field.currentData() for field in (self.inner, self.outer, self.cover))
         self.layer_state = state
         self.recheck_edit = None
@@ -443,15 +443,22 @@ class AnimationPreview(QDialog):
                 options.extend(("--cover", cover))
         else:
             options.extend(("--repair", "--candidate-glb", str(self.layer_destination)))
-        task = "layers_validate" if validating else "layers_check" if check_only else "layers"
+        task = "layers_validate" if patch_strength is not None else "layers_check" if check_only else "layers"
         pairs = f"{inner} / {outer}" + (f" and {outer} / {cover}" if cover else "")
-        self.start_worker(task, options, f"Checking {pairs} in {state['clip']}…")
+        if patch_strength is not None:
+            message = f"Testing patch at {patch_strength:.0%} strength in {state['clip']} against both layers…"
+        elif check_only:
+            message = f"Checking collisions for {pairs} in {state['clip']}…"
+        else:
+            message = f"Testing clothing weight blends for {pairs} in {state['clip']}…"
+        self.start_worker(task, options, message)
 
     def verify_layer_patch(self, state, edit, baseline, strengths):
         strength = next(strengths, None)
         if strength is None:
-            self.status.setText("Patch rejected. The tested strengths either added cover intersections "
-                                "or failed to improve the edited frame. Adjust the patch and try again.")
+            self.status.setText("Patch rejected. Each tested strength must reduce inner intersections at the edit "
+                                "frame and avoid increasing cover intersections at any sampled frame. "
+                                "Adjust or clear the draft.")
             return
         path = self.next_file()
         scaled = {**edit, "deltas": [value * strength for value in edit["deltas"]]}
@@ -461,7 +468,7 @@ class AnimationPreview(QDialog):
             QMessageBox.warning(self, "Local Garment Edit", str(error))
             return
         self.layer_patch = (path, state, edit, baseline, strengths, strength)
-        self.start_layer_scan(state, path, validating=True)
+        self.start_layer_scan(state, path, patch_strength=strength)
 
     def finish_layer_patch(self, report):
         path, state, edit, baseline, strengths, strength = self.layer_patch
@@ -482,7 +489,7 @@ class AnimationPreview(QDialog):
         self.show_collision_report("clothing", report["clip"], report["intervals"], scan=report)
         inner, garment, cover = (field.currentData() for field in (self.inner, self.outer, self.cover))
         self.status.setText(
-            f"At {frame / baseline['fps']:.3f} s ({strength:.0%} patch): {inner} / {garment} "
+            f"Patch applied at {strength:.0%}. Recheck at {frame / baseline['fps']:.3f} s. {inner} / {garment} "
             f"{inner_before} → {inner_after} pairs; {garment} / {cover} "
             f"{before[frame]['cover_pairs']} → {after[frame]['cover_pairs']} pairs."
         )
@@ -569,8 +576,10 @@ class AnimationPreview(QDialog):
     def show_collision_report(self, mode, clip, intervals, *, scan=None):
         self.collision_reports.setdefault(mode, {})[clip] = {"intervals": intervals, "scan": scan}
         self.refresh_collision_reports()
-        self.status.setText(f"{clip}: {len(intervals)} collision interval(s)."
-                            if intervals else f"{clip}: no intersections detected in this scan.")
+        count = len(intervals)
+        noun = "interval" if count == 1 else "intervals"
+        self.status.setText(f"Scan complete for {clip}. {count} collision {noun}. Select an orange track marker."
+                            if count else f"Scan complete for {clip}. No intersections at the sampled poses.")
 
     def show_recheck(self, samples):
         if self.recheck_edit:

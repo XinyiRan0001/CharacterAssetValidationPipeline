@@ -85,8 +85,17 @@ export function garmentEditor(view, playback, meshName, skirt) {
     marker.geometry = new THREE.BufferGeometry().setAttribute("position",
       new THREE.BufferAttribute(new Float32Array(count * 3), 3));
     markerCount = count;
-    info.textContent = anchor ? count + " editable vertices · " + anchor.clip + " " +
-      anchor.time.toFixed(3) + " s" : `Pause, then click the ${skirt ? "skirt" : "outer garment"} in the candidate view.`;
+    if (!anchor) {
+      const target = skirt ? "skirt" : "garment to edit";
+      info.textContent = `Click a highlighted contact, or pause playback, enable picking and click the ${target} on the right.`;
+    } else if (!count) {
+      info.textContent = "The selection has no editable vertices. Pick another spot or increase the patch radius.";
+    } else {
+      const action = deltas.some(value => value !== 0)
+        ? "Adjust the preview, then click Apply & Recheck."
+        : "Set Outward or Down to preview a change.";
+      info.textContent = `Draft at ${anchor.time.toFixed(3)} s in ${anchor.clip} · ${count} editable vertices. ${action}`;
+    }
     previousFactor = -1;
   }
 

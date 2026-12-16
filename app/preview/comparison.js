@@ -179,7 +179,7 @@ async function start() {
       ? collisionTrack.dataset.stacked === "true"
         ? "Upper track: inner contact · Lower track: cover contact · Select an interval to jump to its peak."
         : `${intervals.length} collision interval(s) · Select an orange marker to jump to its peak.`
-      : "No intersections detected in this scan.";
+      : "No intersections detected at the sampled poses.";
     for (const interval of intervals) {
       const marker = document.createElement("button");
       marker.className = "collision-marker";
@@ -202,7 +202,7 @@ async function start() {
         const counts = interval.pairs
           ? Object.entries(interval.pairs).map(([pair, count]) => `${pair} ${count}`).join(" · ")
           : `${interval.meshes.join(" + ")} · ${interval.count}`;
-        collisionDetail.textContent = `${time.toFixed(3)} s · ${counts} intersecting triangle pairs`;
+        collisionDetail.textContent = `${time.toFixed(3)} s · Intersecting triangle pairs · ${counts}`;
       });
       collisionTrack.append(marker);
     }
@@ -268,7 +268,7 @@ async function start() {
     }
     const form = document.querySelector("#skirt-edit");
     form.hidden = !editor;
-    document.querySelector("#pick-label").textContent = skirtMode ? "Pick skirt area" : "Pick outer garment area";
+    document.querySelector("#pick-label").textContent = skirtMode ? "Pick skirt area" : "Pick garment area";
     document.querySelector("#pin-hem").closest("label").hidden = !skirtMode;
     isolateSkirt.closest("label").hidden = !skirtMode;
     if (!skirtMode) {

@@ -252,7 +252,8 @@ class MainWindow(QMainWindow):
             summary = self.report["summary"]
             counts = ", ".join(f"{status} {count}" for status, count
                                in sorted(summary["findings_by_status"].items()))
-            self.statusBar().showMessage(f"Validated {len(self.results)} assets | {counts}")
+            summary_text = counts or "No findings reported"
+            self.statusBar().showMessage(f"Validation complete · {len(self.results)} asset(s) · {summary_text}")
             self.busy = False
             self.update_controls()
             return
