@@ -2,7 +2,7 @@ import json
 from collections import deque
 from pathlib import Path
 
-from PySide6.QtCore import QProcess, QTimer
+from PySide6.QtCore import QProcess, QTemporaryDir, QTimer
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QFileDialog,
     QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel,
@@ -33,6 +33,11 @@ class MainWindow(QMainWindow):
         self.findings = []
         self.busy = False
         self.report = None
+        self.review_process = QProcess(self)
+        self.review_process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+        self.review_process.readyReadStandardOutput.connect(self.read_review_output)
+        self.review_process.finished.connect(self.finish_review_export)
+        self.review_process.errorOccurred.connect(self.review_process_error)
         self.setup_ui()
         self.asset_list.addItems(self.config.get_assets())
         self.blender_adapter.log_received.connect(self.log.appendPlainText)
@@ -52,6 +57,7 @@ class MainWindow(QMainWindow):
         self.run_button = QPushButton("Validate All")
         self.open_button = QPushButton("Open in Blender")
         self.export_button = QPushButton("Export JSON Report")
+        self.review_button = QPushButton("Export Review .blend")
         self.preview_button = QPushButton("GLB Repair Workspace")
         self.settings_button = QPushButton("Configure Blender")
         self.preview_button.clicked.connect(self.open_repair_workspace)
@@ -62,6 +68,7 @@ class MainWindow(QMainWindow):
             (self.run_button, self.run_validation),
             (self.open_button, self.open_asset),
             (self.export_button, self.export_report),
+            (self.review_button, self.export_review),
         ):
             toolbar.addWidget(button)
             button.clicked.connect(callback)
@@ -190,6 +197,8 @@ class MainWindow(QMainWindow):
             not self.busy and self.asset_list.count() > 0 and bool(self.selected_rules())
         )
         self.export_button.setEnabled(not self.busy and self.report is not None)
+        result = self.asset_results.get(selection[0].text(), {}) if len(selection) == 1 else {}
+        self.review_button.setEnabled(not self.busy and "inventory" in result)
 
     def open_asset(self):
         selection = self.asset_list.selectedItems()
@@ -310,9 +319,81 @@ class MainWindow(QMainWindow):
             else:
                 self.statusBar().showMessage(f"Report saved to {path}")
 
+    def export_review(self):
+        selection = self.asset_list.selectedItems()
+        if self.busy or len(selection) != 1:
+            return
+        source = Path(selection[0].text()).resolve()
+        result = self.asset_results.get(selection[0].text(), {})
+        if "inventory" not in result or not self.config.is_blender_configured():
+            return
+        name, _ = QFileDialog.getSaveFileName(
+            self, "Export Review Copy", str(source.with_name(f"{source.stem}_review.blend")),
+            "Blender (*.blend)")
+        if not name:
+            return
+        destination = Path(name).with_suffix(".blend").resolve()
+        if destination == source or destination.exists():
+            QMessageBox.warning(self, "Export Review Copy", "Choose a new .blend filename.")
+            return
+        scratch = QTemporaryDir()
+        try:
+            if not scratch.isValid():
+                raise OSError("Could not create a temporary report directory.")
+            payload = Path(scratch.path()) / "review.json"
+            payload.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+        except OSError as error:
+            QMessageBox.warning(self, "Export Review Copy", str(error))
+            return
+        preferred = ""
+        row = self.table.currentRow()
+        asset_cell = self.table.item(row, 0)
+        if asset_cell and asset_cell.toolTip() == selection[0].text():
+            finding = self.findings[row]
+            if finding["rule"] == "deformation":
+                preferred = finding["subject"]
+        self.review_scratch = scratch
+        self.review_destination = destination
+        self.review_output = bytearray()
+        self.busy = True
+        self.update_controls()
+        self.statusBar().showMessage(f"Exporting review copy · {source.name}")
+        worker = Path(__file__).resolve().parents[1] / "validators" / "export_review.py"
+        self.review_process.start(self.config.get_blender_path(), [
+            "--background", "--factory-startup", "--disable-autoexec", str(source),
+            "--python-exit-code", "1", "--python", str(worker),
+            "--", str(payload), str(destination), preferred,
+        ])
+
+    def read_review_output(self):
+        self.review_output.extend(bytes(self.review_process.readAllStandardOutput()))
+
+    def finish_review_export(self, exit_code, exit_status):
+        self.read_review_output()
+        self.complete_review_export(exit_code == 0 and exit_status == QProcess.ExitStatus.NormalExit)
+
+    def review_process_error(self, error):
+        if error == QProcess.ProcessError.FailedToStart:
+            self.complete_review_export(False, self.review_process.errorString())
+
+    def complete_review_export(self, success, error=""):
+        self.review_scratch = None
+        self.busy = False
+        self.update_controls()
+        if success and self.review_destination.is_file():
+            self.statusBar().showMessage(f"Review copy saved to {self.review_destination}")
+        else:
+            self.statusBar().showMessage("Review copy export failed.")
+            details = self.review_output.decode("utf-8", "replace")
+            self.log.appendPlainText(details)
+            traceback = details.find("Traceback (most recent call last)")
+            summary = details[traceback:].splitlines()[:8] if traceback >= 0 else []
+            QMessageBox.warning(self, "Export Review Copy", error or "\n".join(summary)
+                                or "Blender could not export the review copy. See the Blender log.")
+
     def closeEvent(self, event):
         if self.busy:
-            self.statusBar().showMessage("Validation in progress. Close after the batch finishes.")
+            self.statusBar().showMessage("Blender is working. Close after the operation finishes.")
             event.ignore()
             return
         super().closeEvent(event)

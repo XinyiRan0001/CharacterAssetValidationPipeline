@@ -10,6 +10,7 @@ import bpy
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from validators.skin_deformation import analyze_distortion, get_armature, scan_weights
+from blender_addons.asset_report_review import topology_signature
 
 DEFORMATION_THRESHOLD = 0.20
 
@@ -122,6 +123,7 @@ def main():
             "name": mesh.name,
             "vertices": len(mesh.data.vertices),
             "faces": len(mesh.data.polygons),
+            "topology_signature": topology_signature(mesh.data),
             "armature": rig.name if rig else None,
         })
     findings = []

@@ -44,6 +44,22 @@ Validation uses the saved active view layer. The report includes scene, frame, a
 
 The weight scan and deformation scoring are adapted from the [Blender Skin Deformation Validator](validators/skin_deformation.py), which retains its MIT license.
 
+### Locate findings in Blender
+
+**Click through findings with Asset Review**
+
+1. Click **Export JSON Report** in the desktop app. Install and enable [Character Asset Report Review](blender_addons/asset_report_review.py) in Blender.
+2. Open the validated `.blend` file. In the 3D View, press **N**, open **Asset Review**, and choose **Load Validation Report**.
+3. Click **Review Issues** to open a list of affected objects and findings. Click a deformation finding to jump to its frame and highlight the flagged vertices in Edit Mode. The viewport keeps its angle and zoom. Naming findings select the object and show a suggested name. Dependency-cycle findings can locate objects identified in the log and copy the recorded dependency chain.
+
+In a Blender 4.0.2 test on the portfolio character, clicking the `head` finding jumped from frame 1 to frame 0 and selected all 39 vertices listed in the report.
+
+**Share a review copy that opens in standard Blender**
+
+Select a validated asset in the desktop app. To choose which finding opens first, select a deformation row in the results table, then click **Export Review .blend**. The copy opens at the review frame with the flagged vertices selected and **Validation Notes** visible. It also includes vertex groups and timeline markers so recipients can revisit the flagged areas in Blender.
+
+New reports include a topology fingerprint for checking vertex selection. If you edited the mesh topology, run validation again to refresh the reported vertex indices.
+
 ## Portfolio demo
 
 The [rigging handoff demo](demo/README.md) shows an artist finding an unweighted vertex, identifying the affected mesh, and verifying the repair before handing the asset to animation. The sample assets are generated locally from a small Blender script.
